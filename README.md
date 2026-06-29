@@ -29,8 +29,15 @@ pip install ethswarm-deployments
 ```python
 from ethswarm_deployments import DeploymentManager
 
-# Initialize (uses cached data at ~/.ethswarm-deployments/deployments.json)
+# Initialize (uses cached data at ./.ethswarm-deployments/deployments.json)
 mgr = DeploymentManager()
+
+# Use a shared cache in your home directory instead of the project directory
+mgr = DeploymentManager(location="user")  # ~/.ethswarm-deployments
+
+# Build the cache from GitHub on first use if it is missing
+# (requires an RPC URL in the environment; see "Regenerating Cache" below)
+mgr = DeploymentManager(auto_regenerate=True)
 
 # Get latest deployment on mainnet (default)
 deployment = mgr.deployment("StakeRegistry")
@@ -46,9 +53,38 @@ versions = mgr.versions()
 all_staking = mgr.all_deployments("StakeRegistry")
 ```
 
+## Cache Location
+
+By default the cache lives in a project-local `./.ethswarm-deployments`
+directory, so nothing is written to your home directory unless you ask for it.
+
+To use a shared cache in your home directory (`~/.ethswarm-deployments`):
+
+```python
+from ethswarm_deployments import DeploymentManager
+
+mgr = DeploymentManager(location="user")
+```
+
+Resolution precedence for the cache directory (first match wins):
+
+1. An explicit `cache_dir=` path argument.
+2. An explicit `location=` argument (`"project"` or `"user"`).
+3. The `ETHSWARM_DEPLOYMENTS_CACHE` environment variable — set it to
+   `project`, `user`, or a directory path.
+4. The default `project` location (`./.ethswarm-deployments`).
+
 ## Regenerating Cache
 
-The cache can be regenerated from GitHub:
+If the cache is missing, `DeploymentManager()` raises `CacheNotFoundError` by
+default. Pass `auto_regenerate=True` to build it on demand instead (this
+requires an RPC URL in the environment and may take a while):
+
+```python
+mgr = DeploymentManager(auto_regenerate=True)
+```
+
+The cache can also be regenerated explicitly from GitHub:
 
 ```python
 from ethswarm_deployments import regenerate_from_github

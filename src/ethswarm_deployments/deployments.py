@@ -1,10 +1,12 @@
 """Main API for ethswarm-deployments library."""
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
+
+import requests
 
 from .exceptions import (
     CacheNotFoundError,
@@ -15,35 +17,66 @@ from .exceptions import (
 )
 from .ingestion import parse_deployments_from_repo
 from .parsers import normalize_contract_name
-from .paths import get_cache_path, get_default_cache_dir
+from .paths import CacheLocation, get_cache_path, resolve_cache_dir
 from .types import ContractDeployment
 
-import requests
+logger = logging.getLogger(__name__)
 
 
 class DeploymentManager:
     """Manages contract deployment information across networks and versions."""
 
-    def __init__(self, deployment_json_path: Optional[Union[str, os.PathLike]] = None):
+    def __init__(
+        self,
+        cache_dir: Optional[Union[str, os.PathLike]] = None,
+        *,
+        location: Optional[Union[CacheLocation, str]] = None,
+        auto_regenerate: bool = False,
+    ):
         """
         Initialize the deployment manager.
 
+        The cache directory is resolved (see :func:`resolve_cache_dir`) and the
+        manager loads ``deployments.json`` from within it.
+
         Args:
-            deployment_json_path: Path to deployments.json
-                                 If None, uses ~/.ethswarm-deployments/deployments.json
+            cache_dir: Cache directory containing ``deployments.json``. If None,
+                the location is resolved from ``location``, then the
+                ``ETHSWARM_DEPLOYMENTS_CACHE`` environment variable, then the
+                default project location (``./.ethswarm-deployments``).
+            location: Named cache location, ``CacheLocation.PROJECT`` (the
+                project working directory) or ``CacheLocation.USER`` (the user
+                home directory). Accepts the strings ``"project"`` / ``"user"``.
+                Ignored if ``cache_dir`` is given.
+            auto_regenerate: If True and the cache is missing, regenerate it
+                from GitHub via :func:`regenerate_from_github` (which requires
+                an RPC URL in the environment) instead of raising. Defaults to
+                False.
 
         Raises:
-            CacheNotFoundError: If deployment cache not found
+            CacheNotFoundError: If the cache is missing and ``auto_regenerate``
+                is False.
+            ValueError: If regeneration is attempted but no RPC URL is
+                configured.
+            RuntimeError: If regeneration fails.
         """
-        if deployment_json_path is None:
-            deployment_json_path = str(get_cache_path())
+        cache_root = resolve_cache_dir(cache_dir, location)
+        cache_path = get_cache_path(cache_root)
 
-        cache_path = Path(deployment_json_path)
         if not cache_path.exists():
-            raise CacheNotFoundError(
-                f"Deployment cache not found at {cache_path}. "
-                "Run regenerate_from_github() to create it."
-            )
+            if auto_regenerate:
+                logger.warning(
+                    "Deployment cache not found at %s; regenerating from GitHub. "
+                    "This requires network access and an RPC URL and may take a while.",
+                    cache_path,
+                )
+                regenerate_from_github(cache_dir=str(cache_root))
+            else:
+                raise CacheNotFoundError(
+                    f"Deployment cache not found at {cache_path}. "
+                    "Run regenerate_from_github() to create it, or pass "
+                    "auto_regenerate=True."
+                )
 
         with open(cache_path) as f:
             self._cache = json.load(f)
@@ -357,10 +390,12 @@ class DeploymentManager:
 
 
 def regenerate_from_github(
-    cache_dir: Optional[str] = None,
+    cache_dir: Optional[Union[str, os.PathLike]] = None,
     repo_url: str = "https://github.com/ethersphere/storage-incentives.git",
     mainnet_rpc_url: Optional[str] = None,
     testnet_rpc_url: Optional[str] = None,
+    *,
+    location: Optional[Union[CacheLocation, str]] = None,
 ) -> str:
     """
     Regenerate deployment cache by fetching latest data from GitHub.
@@ -368,11 +403,15 @@ def regenerate_from_github(
     Processes all stable versions (tags starting with 'v' without '-rc').
 
     Args:
-        cache_dir: Directory where cache files will be saved
-                  (defaults to ./.ethswarm-deployments)
+        cache_dir: Directory where cache files will be saved. If None, the
+                  location is resolved from ``location``, then the
+                  ``ETHSWARM_DEPLOYMENTS_CACHE`` environment variable, then the
+                  default project location (``./.ethswarm-deployments``).
         repo_url: GitHub repository URL
         mainnet_rpc_url: Mainnet RPC URL (defaults to $GNO_RPC_URL)
         testnet_rpc_url: Testnet RPC URL (defaults to $SEP_RPC_URL)
+        location: Named cache location (``"project"`` / ``"user"``) used when
+                  ``cache_dir`` is None.
 
     Returns:
         Path where deployment cache was saved
@@ -395,7 +434,7 @@ def regenerate_from_github(
         )
 
     # Get cache path
-    cache_dir_path = Path(cache_dir) if cache_dir else get_default_cache_dir()
+    cache_dir_path = resolve_cache_dir(cache_dir, location)
     deployments_path = get_cache_path(cache_dir_path)
 
     # Create timestamp lookup function

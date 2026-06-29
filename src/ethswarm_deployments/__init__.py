@@ -32,7 +32,18 @@ ContractDeployment
 
 Cache Management
 ----------------
-Data is cached locally at ~/.ethswarm-deployments/deployments.json. To regenerate:
+By default the cache lives in a project-local ``./.ethswarm-deployments``
+directory (the ``project`` location), so nothing is written to the user's home
+directory unless asked for. Pass ``location="user"`` to use a shared
+``~/.ethswarm-deployments`` directory instead, or set the
+``ETHSWARM_DEPLOYMENTS_CACHE`` environment variable to a location or path:
+
+    from ethswarm_deployments import DeploymentManager
+
+    mgr = DeploymentManager(location="user")          # ~/.ethswarm-deployments
+    mgr = DeploymentManager(auto_regenerate=True)     # build cache if missing
+
+To regenerate explicitly (requires an RPC URL):
 
     from ethswarm_deployments import regenerate_from_github
     regenerate_from_github(
@@ -55,6 +66,7 @@ from .exceptions import (
     NetworkNotFoundError,
     VersionNotFoundError,
 )
+from .paths import CacheLocation
 from .types import ContractDeployment
 
 try:
@@ -65,6 +77,7 @@ except PackageNotFoundError:
 __all__ = [
     "DeploymentManager",
     "regenerate_from_github",
+    "CacheLocation",
     "ContractDeployment",
     "DeploymentError",
     "CacheNotFoundError",

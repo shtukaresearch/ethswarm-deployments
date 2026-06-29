@@ -19,16 +19,33 @@ class TestDeploymentManagerInitialization:
 
     def test_initializes_with_valid_cache(self, temp_deployments_cache: Path):
         """Test that DeploymentManager initializes with valid cache file."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         assert mgr is not None
 
     def test_initializes_with_default_path(self, temp_deployments_cache: Path, monkeypatch):
-        """Test initialization with default cache path."""
-        # Mock the default cache path to point to our temp cache
-        from ethswarm_deployments import paths
+        """Test initialization with the default (project) cache location."""
+        # Point the project cache dir at our temp cache by changing the cwd.
+        monkeypatch.delenv("ETHSWARM_DEPLOYMENTS_CACHE", raising=False)
+        monkeypatch.chdir(temp_deployments_cache.parent.parent)
 
-        monkeypatch.setattr(
-            paths, "get_default_cache_dir", lambda: temp_deployments_cache.parent
+        # temp_cache_dir is named ".ethswarm-deployments", matching the project
+        # cache dir name, so a default-location manager finds it.
+        assert temp_deployments_cache.parent.name == ".ethswarm-deployments"
+        mgr = DeploymentManager()
+        assert mgr is not None
+
+    def test_initializes_with_user_location(self, temp_deployments_cache: Path, monkeypatch):
+        """Test initialization with the user cache location."""
+        monkeypatch.delenv("ETHSWARM_DEPLOYMENTS_CACHE", raising=False)
+        monkeypatch.setattr(Path, "home", lambda: temp_deployments_cache.parent.parent)
+
+        mgr = DeploymentManager(location="user")
+        assert mgr is not None
+
+    def test_env_var_selects_cache_dir(self, temp_deployments_cache: Path, monkeypatch):
+        """Test that the environment variable overrides the default location."""
+        monkeypatch.setenv(
+            "ETHSWARM_DEPLOYMENTS_CACHE", str(temp_deployments_cache.parent)
         )
 
         mgr = DeploymentManager()
@@ -48,13 +65,50 @@ class TestDeploymentManagerInitialization:
         with pytest.raises(FileNotFoundError):
             DeploymentManager(str(non_existent))
 
+    def test_auto_regenerate_builds_missing_cache(
+        self, tmp_path: Path, sample_deployments_json, monkeypatch
+    ):
+        """Test that auto_regenerate=True regenerates a missing cache."""
+        import json
+
+        from ethswarm_deployments import deployments as deployments_module
+
+        cache_dir = tmp_path / ".ethswarm-deployments"
+        calls = {}
+
+        def fake_regenerate(cache_dir=None, **kwargs):
+            calls["cache_dir"] = cache_dir
+            target = Path(cache_dir) / "deployments.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "w") as f:
+                json.dump(sample_deployments_json, f)
+            return str(target)
+
+        monkeypatch.setattr(deployments_module, "regenerate_from_github", fake_regenerate)
+
+        mgr = DeploymentManager(str(cache_dir), auto_regenerate=True)
+        assert mgr is not None
+        assert calls["cache_dir"] == str(cache_dir)
+
+    def test_auto_regenerate_false_does_not_regenerate(self, tmp_path: Path, monkeypatch):
+        """Test that the default (auto_regenerate=False) raises instead of building."""
+        from ethswarm_deployments import deployments as deployments_module
+
+        def fail_regenerate(*args, **kwargs):
+            raise AssertionError("regenerate_from_github should not be called")
+
+        monkeypatch.setattr(deployments_module, "regenerate_from_github", fail_regenerate)
+
+        with pytest.raises(CacheNotFoundError):
+            DeploymentManager(str(tmp_path / "missing"))
+
 
 class TestVersions:
     """Test the versions() method."""
 
     def test_returns_list_of_versions_for_mainnet(self, temp_deployments_cache: Path):
         """Test that versions() returns all versions for mainnet."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         versions = mgr.versions("mainnet")
 
         assert isinstance(versions, list)
@@ -63,7 +117,7 @@ class TestVersions:
 
     def test_returns_sorted_versions(self, temp_deployments_cache: Path):
         """Test that versions are returned in sorted order."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         versions = mgr.versions("mainnet")
 
         # Should be sorted chronologically (v0.1.0 before v0.2.0)
@@ -71,7 +125,7 @@ class TestVersions:
 
     def test_versions_for_testnet(self, temp_deployments_cache: Path):
         """Test getting versions for testnet."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         versions = mgr.versions("testnet")
 
         assert isinstance(versions, list)
@@ -79,7 +133,7 @@ class TestVersions:
 
     def test_mainnet_is_default_network(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_versions = mgr.versions()
         mainnet_versions = mgr.versions("mainnet")
 
@@ -87,7 +141,7 @@ class TestVersions:
 
     def test_raises_error_for_invalid_network(self, temp_deployments_cache: Path):
         """Test that NetworkNotFoundError is raised for invalid network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         with pytest.raises(NetworkNotFoundError) as exc_info:
             mgr.versions("invalid_network")
@@ -100,21 +154,21 @@ class TestLatestVersion:
 
     def test_returns_latest_version_for_mainnet(self, temp_deployments_cache: Path):
         """Test that latest_version() returns the most recent version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         latest = mgr.latest_version("mainnet")
 
         assert latest == "v0.2.0"  # v0.2.0 is the latest in our fixture
 
     def test_returns_latest_version_for_testnet(self, temp_deployments_cache: Path):
         """Test getting latest version for testnet."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         latest = mgr.latest_version("testnet")
 
         assert latest == "v0.2.0"
 
     def test_mainnet_is_default(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network for latest_version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_latest = mgr.latest_version()
         mainnet_latest = mgr.latest_version("mainnet")
 
@@ -122,7 +176,7 @@ class TestLatestVersion:
 
     def test_raises_error_when_no_versions(self, temp_deployments_cache: Path, monkeypatch):
         """Test that VersionNotFoundError is raised when no versions exist."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         # Mock the data to have no versions for a network
         def mock_versions(network):
@@ -139,7 +193,7 @@ class TestContractNames:
 
     def test_returns_contract_names_for_version(self, temp_deployments_cache: Path):
         """Test that contract_names() returns list of contracts."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         contracts = mgr.contract_names(version="v0.2.0", network="mainnet")
 
         assert isinstance(contracts, list)
@@ -148,7 +202,7 @@ class TestContractNames:
 
     def test_uses_latest_version_when_not_specified(self, temp_deployments_cache: Path):
         """Test that latest version is used when version not specified."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         contracts = mgr.contract_names(network="mainnet")
 
         # Should use v0.2.0 (latest)
@@ -157,7 +211,7 @@ class TestContractNames:
 
     def test_mainnet_is_default_network(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_contracts = mgr.contract_names(version="v0.2.0")
         mainnet_contracts = mgr.contract_names(version="v0.2.0", network="mainnet")
 
@@ -165,7 +219,7 @@ class TestContractNames:
 
     def test_raises_error_for_invalid_version(self, temp_deployments_cache: Path):
         """Test that VersionNotFoundError is raised for invalid version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         with pytest.raises(VersionNotFoundError) as exc_info:
             mgr.contract_names(version="v999.0.0", network="mainnet")
@@ -178,7 +232,7 @@ class TestDeployment:
 
     def test_returns_contract_deployment_with_canonical_name(self, temp_deployments_cache: Path):
         """Test getting deployment with canonical contract name."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         deployment = mgr.deployment("Token", version="v0.2.0", network="mainnet")
 
         assert deployment.name == "Token"
@@ -190,7 +244,7 @@ class TestDeployment:
 
     def test_returns_deployment_with_all_fields(self, temp_deployments_cache: Path):
         """Test that all fields are populated in ContractDeployment."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         deployment = mgr.deployment("StakeRegistry", version="v0.2.0", network="mainnet")
 
         # Required fields
@@ -211,7 +265,7 @@ class TestDeployment:
 
     def test_uses_latest_version_when_not_specified(self, temp_deployments_cache: Path):
         """Test that latest version is used when version not specified."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         deployment = mgr.deployment("Token", network="mainnet")
 
         # Should use v0.2.0 (latest)
@@ -219,7 +273,7 @@ class TestDeployment:
 
     def test_mainnet_is_default_network(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_dep = mgr.deployment("Token", version="v0.2.0")
         mainnet_dep = mgr.deployment("Token", version="v0.2.0", network="mainnet")
 
@@ -228,7 +282,7 @@ class TestDeployment:
 
     def test_raises_error_for_missing_contract(self, temp_deployments_cache: Path):
         """Test that ContractNotFoundError is raised for missing contract."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         with pytest.raises(ContractNotFoundError) as exc_info:
             mgr.deployment("NonExistentContract", version="v0.2.0", network="mainnet")
@@ -239,7 +293,7 @@ class TestDeployment:
 
     def test_raises_error_for_invalid_version(self, temp_deployments_cache: Path):
         """Test that VersionNotFoundError is raised for invalid version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         with pytest.raises(VersionNotFoundError):
             mgr.deployment("Token", version="v999.0.0", network="mainnet")
@@ -250,7 +304,7 @@ class TestAllDeployments:
 
     def test_returns_all_versions_of_contract(self, temp_deployments_cache: Path):
         """Test that all_deployments() returns all versions."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         all_deps = mgr.all_deployments("Token", network="mainnet")
 
         assert isinstance(all_deps, list)
@@ -262,7 +316,7 @@ class TestAllDeployments:
 
     def test_deployments_sorted_by_version(self, temp_deployments_cache: Path):
         """Test that deployments are sorted by version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         all_deps = mgr.all_deployments("Token", network="mainnet")
 
         versions = [dep.version for dep in all_deps]
@@ -270,7 +324,7 @@ class TestAllDeployments:
 
     def test_mainnet_is_default_network(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_deps = mgr.all_deployments("Token")
         mainnet_deps = mgr.all_deployments("Token", network="mainnet")
 
@@ -279,7 +333,7 @@ class TestAllDeployments:
 
     def test_returns_empty_list_for_missing_contract(self, temp_deployments_cache: Path):
         """Test behavior when contract doesn't exist in any version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         # This might return empty list or raise ContractNotFoundError
         # depending on implementation choice
@@ -293,7 +347,7 @@ class TestEventAbi:
 
     def test_returns_event_abi(self, temp_deployments_cache: Path):
         """Test that event_abi() returns correct event definition."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         event_abi = mgr.event_abi("Token", "Transfer", version="v0.2.0", network="mainnet")
 
         assert isinstance(event_abi, dict)
@@ -303,7 +357,7 @@ class TestEventAbi:
 
     def test_event_inputs_structure(self, temp_deployments_cache: Path):
         """Test the structure of event inputs."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         event_abi = mgr.event_abi("Token", "Transfer", version="v0.2.0", network="mainnet")
 
         inputs = event_abi["inputs"]
@@ -318,14 +372,14 @@ class TestEventAbi:
 
     def test_uses_latest_version_when_not_specified(self, temp_deployments_cache: Path):
         """Test that latest version is used when version not specified."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         event_abi = mgr.event_abi("StakeRegistry", "StakeUpdated", network="mainnet")
 
         assert event_abi["name"] == "StakeUpdated"
 
     def test_raises_error_for_missing_event(self, temp_deployments_cache: Path):
         """Test that EventNotFoundError is raised for missing event."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         with pytest.raises(EventNotFoundError) as exc_info:
             mgr.event_abi("Token", "NonExistentEvent", version="v0.2.0", network="mainnet")
@@ -339,23 +393,23 @@ class TestHasContract:
 
     def test_returns_true_for_existing_contract(self, temp_deployments_cache: Path):
         """Test that has_contract() returns True for existing contract."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         assert mgr.has_contract("Token", "v0.2.0", "mainnet") is True
         assert mgr.has_contract("StakeRegistry", "v0.2.0", "mainnet") is True
 
     def test_returns_false_for_missing_contract(self, temp_deployments_cache: Path):
         """Test that has_contract() returns False for missing contract."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         assert mgr.has_contract("NonExistent", "v0.2.0", "mainnet") is False
 
     def test_returns_false_for_invalid_version(self, temp_deployments_cache: Path):
         """Test that has_contract() returns False for invalid version."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         assert mgr.has_contract("Token", "v999.0.0", "mainnet") is False
 
     def test_mainnet_is_default_network(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_result = mgr.has_contract("Token", "v0.2.0")
         mainnet_result = mgr.has_contract("Token", "v0.2.0", "mainnet")
 
@@ -367,7 +421,7 @@ class TestMetadata:
 
     def test_returns_metadata_dict(self, temp_deployments_cache: Path):
         """Test that metadata() returns cache metadata."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         metadata = mgr.metadata()
 
         assert isinstance(metadata, dict)
@@ -377,7 +431,7 @@ class TestMetadata:
 
     def test_metadata_networks_list(self, temp_deployments_cache: Path):
         """Test that networks list is correct in metadata."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         metadata = mgr.metadata()
 
         networks = metadata["networks"]
@@ -391,7 +445,7 @@ class TestNetworkInfo:
 
     def test_returns_mainnet_info(self, temp_deployments_cache: Path):
         """Test getting mainnet network information."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         info = mgr.network_info("mainnet")
 
         assert isinstance(info, dict)
@@ -401,7 +455,7 @@ class TestNetworkInfo:
 
     def test_returns_testnet_info(self, temp_deployments_cache: Path):
         """Test getting testnet network information."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         info = mgr.network_info("testnet")
 
         assert isinstance(info, dict)
@@ -411,7 +465,7 @@ class TestNetworkInfo:
 
     def test_mainnet_is_default(self, temp_deployments_cache: Path):
         """Test that mainnet is the default network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
         default_info = mgr.network_info()
         mainnet_info = mgr.network_info("mainnet")
 
@@ -419,7 +473,7 @@ class TestNetworkInfo:
 
     def test_raises_error_for_invalid_network(self, temp_deployments_cache: Path):
         """Test that NetworkNotFoundError is raised for invalid network."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         with pytest.raises(NetworkNotFoundError) as exc_info:
             mgr.network_info("invalid_network")
@@ -432,14 +486,14 @@ class TestPartialCache:
 
     def test_has_network_returns_true_for_existing(self, temp_deployments_cache: Path):
         """Test that has_network() returns True for networks in cache."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         assert mgr.has_network("mainnet") is True
         assert mgr.has_network("testnet") is True
 
     def test_has_network_returns_false_for_missing(self, temp_deployments_cache: Path):
         """Test that has_network() returns False for networks not in cache."""
-        mgr = DeploymentManager(str(temp_deployments_cache))
+        mgr = DeploymentManager(str(temp_deployments_cache.parent))
 
         assert mgr.has_network("invalid_network") is False
         assert mgr.has_network("arbitrum") is False
@@ -479,12 +533,12 @@ class TestPartialCache:
             }
         }
 
-        cache_path = tmp_path / "partial_deployments.json"
+        cache_path = tmp_path / "deployments.json"
         import json
         with open(cache_path, "w") as f:
             json.dump(partial_cache, f)
 
-        mgr = DeploymentManager(str(cache_path))
+        mgr = DeploymentManager(str(tmp_path))
 
         # Mainnet queries should work
         assert mgr.has_network("mainnet") is True

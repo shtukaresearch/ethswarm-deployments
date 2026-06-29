@@ -4,32 +4,102 @@ from pathlib import Path
 
 import pytest
 
-from ethswarm_deployments.paths import get_cache_path, get_default_cache_dir
+from ethswarm_deployments.paths import (
+    CACHE_ENV_VAR,
+    CacheLocation,
+    get_cache_path,
+    get_project_cache_dir,
+    get_user_cache_dir,
+    resolve_cache_dir,
+)
 
 
-class TestGetDefaultCacheDir:
-    """Test the get_default_cache_dir function."""
+class TestGetProjectCacheDir:
+    """Test the get_project_cache_dir function."""
 
     def test_returns_path_in_working_directory(self):
-        """Test that default cache dir is in working directory."""
-        cache_dir = get_default_cache_dir()
+        """Test that the project cache dir is in the working directory."""
+        cache_dir = get_project_cache_dir()
 
         assert isinstance(cache_dir, Path)
         assert cache_dir.name == ".ethswarm-deployments"
-
-        # Should be in working directory
         assert cache_dir.parent == Path.cwd()
 
     def test_returns_absolute_path(self):
         """Test that returned path is absolute."""
-        cache_dir = get_default_cache_dir()
-        assert cache_dir.is_absolute()
+        assert get_project_cache_dir().is_absolute()
 
     def test_consistent_across_calls(self):
         """Test that multiple calls return the same path."""
-        dir1 = get_default_cache_dir()
-        dir2 = get_default_cache_dir()
-        assert dir1 == dir2
+        assert get_project_cache_dir() == get_project_cache_dir()
+
+
+class TestGetUserCacheDir:
+    """Test the get_user_cache_dir function."""
+
+    def test_returns_path_in_home_directory(self):
+        """Test that the user cache dir is in the home directory."""
+        cache_dir = get_user_cache_dir()
+
+        assert isinstance(cache_dir, Path)
+        assert cache_dir.name == ".ethswarm-deployments"
+        assert cache_dir.parent == Path.home()
+
+    def test_returns_absolute_path(self):
+        """Test that returned path is absolute."""
+        assert get_user_cache_dir().is_absolute()
+
+
+class TestCacheLocation:
+    """Test the CacheLocation enum."""
+
+    def test_project_directory(self):
+        """PROJECT resolves to the project cache dir."""
+        assert CacheLocation.PROJECT.directory() == get_project_cache_dir()
+
+    def test_user_directory(self):
+        """USER resolves to the user cache dir."""
+        assert CacheLocation.USER.directory() == get_user_cache_dir()
+
+    def test_constructed_from_string(self):
+        """The enum accepts the bare location strings."""
+        assert CacheLocation("project") is CacheLocation.PROJECT
+        assert CacheLocation("user") is CacheLocation.USER
+
+
+class TestResolveCacheDir:
+    """Test the resolve_cache_dir precedence rules."""
+
+    def test_explicit_cache_dir_wins(self, tmp_path: Path, monkeypatch):
+        """An explicit path argument takes precedence over everything else."""
+        monkeypatch.setenv(CACHE_ENV_VAR, "user")
+        custom = tmp_path / "custom"
+        assert resolve_cache_dir(custom, location="user") == custom.absolute()
+
+    def test_explicit_location_wins_over_env(self, monkeypatch):
+        """An explicit location argument takes precedence over the env var."""
+        monkeypatch.setenv(CACHE_ENV_VAR, "user")
+        assert resolve_cache_dir(location="project") == get_project_cache_dir()
+
+    def test_env_named_location(self, monkeypatch):
+        """A named-location env var selects that location."""
+        monkeypatch.setenv(CACHE_ENV_VAR, "user")
+        assert resolve_cache_dir() == get_user_cache_dir()
+
+    def test_env_path(self, tmp_path: Path, monkeypatch):
+        """A non-named env var value is treated as a path."""
+        monkeypatch.setenv(CACHE_ENV_VAR, str(tmp_path / "env_cache"))
+        assert resolve_cache_dir() == (tmp_path / "env_cache").absolute()
+
+    def test_default_is_project(self, monkeypatch):
+        """With no overrides, the project location is used."""
+        monkeypatch.delenv(CACHE_ENV_VAR, raising=False)
+        assert resolve_cache_dir() == get_project_cache_dir()
+
+    def test_invalid_location_raises(self):
+        """An unknown location string raises ValueError."""
+        with pytest.raises(ValueError):
+            resolve_cache_dir(location="nonsense")
 
 
 class TestGetCachePath:
@@ -37,23 +107,18 @@ class TestGetCachePath:
 
     def test_returns_path_object(self):
         """Test that function returns a Path object."""
-        result = get_cache_path()
+        assert isinstance(get_cache_path(), Path)
 
-        assert isinstance(result, Path)
-
-    def test_default_path_in_working_directory(self):
+    def test_default_path_in_working_directory(self, monkeypatch):
         """Test that default path is in ./.ethswarm-deployments/."""
+        monkeypatch.delenv(CACHE_ENV_VAR, raising=False)
         deployments_path = get_cache_path()
 
-        expected_dir = Path.cwd() / ".ethswarm-deployments"
-
-        assert deployments_path.parent == expected_dir
+        assert deployments_path.parent == Path.cwd() / ".ethswarm-deployments"
 
     def test_default_filename(self):
         """Test that default filename is correct."""
-        deployments_path = get_cache_path()
-
-        assert deployments_path.name == "deployments.json"
+        assert get_cache_path().name == "deployments.json"
 
     def test_custom_cache_root(self, tmp_path: Path):
         """Test using a custom cache root directory."""
@@ -70,26 +135,18 @@ class TestGetCachePath:
 
         assert deployments_path.parent == Path(custom_root)
 
-    def test_none_cache_root_uses_default(self):
+    def test_none_cache_root_uses_default(self, monkeypatch):
         """Test that None cache_root parameter uses default."""
-        default_deployments = get_cache_path(cache_root=None)
-        no_arg_deployments = get_cache_path()
-
-        assert default_deployments == no_arg_deployments
+        monkeypatch.delenv(CACHE_ENV_VAR, raising=False)
+        assert get_cache_path(cache_root=None) == get_cache_path()
 
     def test_path_is_absolute(self):
         """Test that returned path is absolute."""
-        deployments_path = get_cache_path()
-
-        assert deployments_path.is_absolute()
+        assert get_cache_path().is_absolute()
 
     def test_relative_custom_root_converted_to_absolute(self, tmp_path: Path, monkeypatch):
         """Test that relative custom root is converted to absolute path."""
-        # Change to tmp directory
         monkeypatch.chdir(tmp_path)
-
-        # Use relative path
         deployments_path = get_cache_path(cache_root="relative_cache")
 
-        # Path should be absolute
         assert deployments_path.is_absolute()
