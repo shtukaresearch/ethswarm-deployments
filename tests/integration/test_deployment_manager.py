@@ -34,10 +34,20 @@ class TestDeploymentManagerInitialization:
         mgr = DeploymentManager()
         assert mgr is not None
 
-    def test_initializes_with_user_location(self, temp_deployments_cache: Path, monkeypatch):
-        """Test initialization with the user cache location."""
+    def test_initializes_with_user_location(
+        self, tmp_path: Path, sample_deployments_json, monkeypatch
+    ):
+        """Test initialization with the user cache location (XDG cache home)."""
+        import json
+
         monkeypatch.delenv("ETHSWARM_DEPLOYMENTS_CACHE", raising=False)
-        monkeypatch.setattr(Path, "home", lambda: temp_deployments_cache.parent.parent)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+        # The user cache dir is <XDG_CACHE_HOME>/ethswarm-deployments.
+        user_cache_dir = tmp_path / "ethswarm-deployments"
+        user_cache_dir.mkdir()
+        with open(user_cache_dir / "deployments.json", "w") as f:
+            json.dump(sample_deployments_json, f)
 
         mgr = DeploymentManager(location="user")
         assert mgr is not None

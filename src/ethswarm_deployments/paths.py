@@ -8,8 +8,9 @@ The library supports two cache locations:
     and never writes to the user's home directory.
 
 ``user``
-    A ``.ethswarm-deployments`` directory inside the user's home directory.
-    This is shared across all projects for the current user.
+    An ``ethswarm-deployments`` directory inside the user's XDG cache home
+    (``$XDG_CACHE_HOME``, defaulting to ``~/.cache``). This is shared across
+    all projects for the current user.
 
 The location can be selected explicitly (via an argument), via the
 ``ETHSWARM_DEPLOYMENTS_CACHE`` environment variable, or it falls back to
@@ -21,8 +22,14 @@ import os
 from pathlib import Path
 from typing import Optional, Union
 
-#: Name of the cache directory created in the project or user home directory.
-CACHE_DIR_NAME = ".ethswarm-deployments"
+#: Name of the project-local cache directory (hidden, in the working directory).
+PROJECT_CACHE_DIR_NAME = ".ethswarm-deployments"
+
+#: Name of the user-level cache directory (inside the XDG cache home).
+USER_CACHE_DIR_NAME = "ethswarm-deployments"
+
+#: Environment variable for the XDG cache home, per the XDG Base Directory spec.
+XDG_CACHE_HOME_ENV_VAR = "XDG_CACHE_HOME"
 
 #: Name of the cache file inside the cache directory.
 CACHE_FILE_NAME = "deployments.json"
@@ -38,7 +45,8 @@ class CacheLocation(enum.Enum):
 
     Attributes:
         PROJECT: ``./.ethswarm-deployments`` in the current working directory.
-        USER: ``~/.ethswarm-deployments`` in the user's home directory.
+        USER: ``ethswarm-deployments`` in the XDG cache home
+            (``$XDG_CACHE_HOME``, defaulting to ``~/.cache``).
     """
 
     PROJECT = "project"
@@ -59,18 +67,28 @@ def get_project_cache_dir() -> Path:
         Absolute path to ``./.ethswarm-deployments`` in the current working
         directory.
     """
-    return (Path.cwd() / CACHE_DIR_NAME).absolute()
+    return (Path.cwd() / PROJECT_CACHE_DIR_NAME).absolute()
 
 
 def get_user_cache_dir() -> Path:
     """
     Get the user-level cache directory.
 
+    Follows the XDG Base Directory specification: the cache lives under
+    ``$XDG_CACHE_HOME`` if that variable is set to an absolute path, otherwise
+    under ``~/.cache``.
+
     Returns:
-        Absolute path to ``~/.ethswarm-deployments`` in the user's home
+        Absolute path to ``ethswarm-deployments`` in the user's XDG cache home
         directory.
     """
-    return (Path.home() / CACHE_DIR_NAME).absolute()
+    xdg_cache_home = os.environ.get(XDG_CACHE_HOME_ENV_VAR)
+    if xdg_cache_home and os.path.isabs(xdg_cache_home):
+        cache_home = Path(xdg_cache_home)
+    else:
+        cache_home = Path.home() / ".cache"
+
+    return (cache_home / USER_CACHE_DIR_NAME).absolute()
 
 
 def resolve_cache_dir(

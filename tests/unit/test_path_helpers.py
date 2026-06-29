@@ -37,16 +37,28 @@ class TestGetProjectCacheDir:
 class TestGetUserCacheDir:
     """Test the get_user_cache_dir function."""
 
-    def test_returns_path_in_home_directory(self):
-        """Test that the user cache dir is in the home directory."""
+    def test_defaults_to_dot_cache(self, monkeypatch):
+        """Without XDG_CACHE_HOME, the user cache dir is ~/.cache/ethswarm-deployments."""
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         cache_dir = get_user_cache_dir()
 
         assert isinstance(cache_dir, Path)
-        assert cache_dir.name == ".ethswarm-deployments"
-        assert cache_dir.parent == Path.home()
+        assert cache_dir.name == "ethswarm-deployments"
+        assert cache_dir.parent == Path.home() / ".cache"
 
-    def test_returns_absolute_path(self):
+    def test_honors_xdg_cache_home(self, tmp_path: Path, monkeypatch):
+        """An absolute XDG_CACHE_HOME is used as the cache home."""
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        assert get_user_cache_dir() == tmp_path / "ethswarm-deployments"
+
+    def test_ignores_relative_xdg_cache_home(self, monkeypatch):
+        """A non-absolute XDG_CACHE_HOME is ignored per the XDG spec."""
+        monkeypatch.setenv("XDG_CACHE_HOME", "relative/cache")
+        assert get_user_cache_dir() == Path.home() / ".cache" / "ethswarm-deployments"
+
+    def test_returns_absolute_path(self, monkeypatch):
         """Test that returned path is absolute."""
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
         assert get_user_cache_dir().is_absolute()
 
 

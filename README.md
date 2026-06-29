@@ -33,7 +33,7 @@ from ethswarm_deployments import DeploymentManager
 mgr = DeploymentManager()
 
 # Use a shared cache in your home directory instead of the project directory
-mgr = DeploymentManager(location="user")  # ~/.ethswarm-deployments
+mgr = DeploymentManager(location="user")  # ~/.cache/ethswarm-deployments
 
 # Build the cache from GitHub on first use if it is missing
 # (requires an RPC URL in the environment; see "Regenerating Cache" below)
@@ -58,7 +58,8 @@ all_staking = mgr.all_deployments("StakeRegistry")
 By default the cache lives in a project-local `./.ethswarm-deployments`
 directory, so nothing is written to your home directory unless you ask for it.
 
-To use a shared cache in your home directory (`~/.ethswarm-deployments`):
+To use a shared cache in your XDG cache home (`~/.cache/ethswarm-deployments`,
+or `$XDG_CACHE_HOME/ethswarm-deployments`):
 
 ```python
 from ethswarm_deployments import DeploymentManager

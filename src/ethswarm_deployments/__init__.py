@@ -34,13 +34,13 @@ Cache Management
 ----------------
 By default the cache lives in a project-local ``./.ethswarm-deployments``
 directory (the ``project`` location), so nothing is written to the user's home
-directory unless asked for. Pass ``location="user"`` to use a shared
-``~/.ethswarm-deployments`` directory instead, or set the
+directory unless asked for. Pass ``location="user"`` to use a shared cache in
+the XDG cache home (``~/.cache/ethswarm-deployments``) instead, or set the
 ``ETHSWARM_DEPLOYMENTS_CACHE`` environment variable to a location or path:
 
     from ethswarm_deployments import DeploymentManager
 
-    mgr = DeploymentManager(location="user")          # ~/.ethswarm-deployments
+    mgr = DeploymentManager(location="user")          # ~/.cache/ethswarm-deployments
     mgr = DeploymentManager(auto_regenerate=True)     # build cache if missing
 
 To regenerate explicitly (requires an RPC URL):
